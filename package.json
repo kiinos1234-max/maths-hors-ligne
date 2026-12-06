@@ -1,0 +1,1 @@
+{"name":"solveur-complexes","private":true,"type":"module","scripts":{"test":"node tests/run.js"},"dependencies":{"katex":"^0.16.47","onnxruntime-web":"1.22"}}

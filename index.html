@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maths hors ligne : complexes</title>
+<meta name="description" content="Résout les exercices de nombres complexes étape par étape, sans internet.">
+<meta name="theme-color" content="#1b2a4a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <h1>Maths hors ligne</h1>
+  <select id="chapitre" aria-label="Chapitre"></select>
+</header>
+
+<main>
+  <section class="carte" id="saisie">
+    <label for="enonce" class="lab">Ton exercice <span class="aide">(tape-le, colle-le ou prends-le en photo)</span></label>
+    <textarea id="enonce" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"
+      placeholder="Exemple : Module et argument de -3+4j"></textarea>
+    <div id="clavier" class="clavier" aria-label="Clavier maths"></div>
+    <div class="ligne">
+      <label class="lab-petit" for="tache">Question</label>
+      <select id="tache"></select>
+    </div>
+    <div id="apercu" class="apercu" aria-live="polite"></div>
+    <div class="boutons">
+      <button id="resoudre" class="principal">Résoudre</button>
+      <button id="photo-btn" class="second">📷 Photo</button>
+      <button id="exemples-btn" class="second">Exemples</button>
+    </div>
+    <div id="exemples" class="exemples" hidden></div>
+  </section>
+
+  <section id="resultats" aria-live="polite"></section>
+</main>
+
+<!-- écran photo -->
+<div id="photo" class="ecran" hidden>
+  <div class="ecran-haut">
+    <button id="photo-fermer" class="second">← Retour</button>
+    <h2>Photo de l'énoncé</h2>
+  </div>
+  <p class="aide">Énoncé imprimé uniquement. Cadre bien la feuille, à plat, avec de la lumière.</p>
+  <div class="boutons">
+    <label class="principal fichier">Prendre / choisir une photo
+      <input id="photo-input" type="file" accept="image/*" capture="environment" hidden>
+    </label>
+  </div>
+  <div id="photo-zone" class="photo-zone" hidden>
+    <canvas id="photo-canvas"></canvas>
+    <p class="aide">Pour une formule mal lue : trace un cadre autour d'elle avec le doigt, puis « Lire la formule encadrée ».</p>
+    <div class="boutons">
+      <button id="ocr-tout" class="principal">Lire toute la feuille</button>
+      <button id="ocr-cadre" class="second" disabled>Lire la formule encadrée</button>
+    </div>
+    <div id="ocr-etat" class="etat" aria-live="polite"></div>
+    <label for="ocr-texte" class="lab">Ce que j'ai lu (corrige si besoin)</label>
+    <textarea id="ocr-texte" rows="7" spellcheck="false"></textarea>
+    <div id="ocr-apercu" class="apercu"></div>
+    <div class="boutons">
+      <button id="ocr-ok" class="principal">Résoudre ce texte</button>
+    </div>
+  </div>
+</div>
+
+<footer class="pied">Calcul exact par règles du cours (pas d'IA qui devine).<br><span id="etat-hl">Préparation du mode hors ligne…</span></footer>
+
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
+<script type="module" src="js/ui/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "Maths hors ligne — nombres complexes",
+  "short_name": "Maths hors ligne",
+  "description": "Résout les exercices de nombres complexes étape par étape, sans internet.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f7fb",
+  "theme_color": "#1b2a4a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
