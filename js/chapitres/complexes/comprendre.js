@@ -100,7 +100,16 @@ export function detecterTache(txt) {
 }
 
 // --------- découpage d'un énoncé
+// ligne d'en-tête du sujet (« DS novembre 2023 », « BUT GEII, durée 1 h ») : rien à calculer,
+// sinon « 2023 » serait pris pour un nombre à étudier
+const ENTETE = /\b(ds|devoir|controle|examen|interro\w*|partiel|but|geii|iut|semestre|annee|duree|calculatrices?|documents?|nom|prenom|groupe|classe|bareme|janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\b|\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}|^\s*(19|20)\d\d\s*$/;
+function estEntete(l) {
+  const low = sansAccents(l.toLowerCase());
+  return ENTETE.test(low) && !/\dj|\bj\b|e\^|√|π|=|\bz\d?\b/.test(low) && !Object.keys(detecterTache(l)).length;
+}
+
 export function decouper(texte) {
+  texte = texte.split('\n').map((l) => l.split(/(?=\bExercice\s*\d+)/i).filter((s) => !estEntete(s)).join('')).join('\n');
   // plusieurs exercices ?
   const exos = texte.split(/(?=\bExercice\s*\d+)/i).map((s) => s.trim()).filter(Boolean);
   return exos.map((ex) => {

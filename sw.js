@@ -2,7 +2,7 @@
 // La liste et les versions sont mises à jour par « node outils/maj-sw.js ».
 // Deux caches : le code (petit, change souvent) et le modèle de lecture des photos (.onnx et .wasm, ~42 Mo,
 // change rarement), pour qu'une modification du code ne fasse pas retélécharger le modèle.
-const VERSION = '60039c4d35';
+const VERSION = '2dbb4dc85f';
 const VERSION_GROS = 'dee53a6ad0';
 const FICHIERS = [/*LISTE*/
   './css/app.css',
