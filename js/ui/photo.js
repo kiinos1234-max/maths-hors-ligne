@@ -3,6 +3,7 @@
 import { chargerImage, preparer, lignes, extraire } from '../ocr/page.js';
 import { charger, lire } from '../ocr/mfr.js';
 import { latexVersTexte } from '../ocr/latex2texte.js';
+import { corrigerMots } from '../ocr/mots.js';
 
 const $ = (id) => document.getElementById(id);
 let prep = null, cadre = null, boites = [], ctx = null, occupe = false, cb = null;
@@ -17,12 +18,18 @@ export function ouvrir(callbacks) {
     const f = e.target.files[0];
     if (!f) return;
     etat('Préparation de la photo…');
-    const img = await chargerImage(f);
-    prep = preparer(img);
+    try {
+      prep = preparer(await chargerImage(f));
+    } catch (err) {
+      etat('Photo illisible (' + err.message + '). Reprends-la.');
+      return;
+    }
     cadre = null; boites = [];
     $('photo-zone').hidden = false;
     dessiner();
-    etat(Math.abs(prep.angle) >= 0.25 ? `Photo redressée de ${prep.angle.toFixed(1).replace('.', ',')}°.` : 'Photo prête.');
+    const angle = Math.abs(prep.angle) >= 0.25 ? `${prep.angle.toFixed(1).replace('.', ',')}°` : '';
+    etat(prep.feuille ? `Feuille repérée et remise à plat${angle ? `, puis redressée de ${angle}` : ''}.`
+      : angle ? `Photo redressée de ${angle}.` : 'Photo prête.');
     lireTout();
   });
   installerCadre();
@@ -98,7 +105,9 @@ async function lireTout() {
     }
     $('ocr-texte').value = nettoyer($('ocr-texte').value);
     cb.apercuDe($('ocr-texte').value, $('ocr-apercu'));
-    etat(`Lu en ${Math.round((performance.now() - t0) / 1000)} s. Vérifie le texte ci-dessous et corrige ce qui est faux, puis « Résoudre ce texte ».`);
+    etat(`Lu en ${Math.round((performance.now() - t0) / 1000)} s. `
+      + (prep.flou ? 'La photo est floue : j\'ai renforcé la netteté, mais vérifie bien (sinon, reprends-la sans bouger, bien éclairée). ' : '')
+      + 'Vérifie le texte ci-dessous et corrige ce qui est faux, puis « Résoudre ce texte ».');
   } catch (e) {
     etat('Erreur pendant la lecture : ' + e.message);
   } finally { occupe = false; }
@@ -122,15 +131,21 @@ async function lireCadre() {
   } finally { occupe = false; }
 }
 
-// dans une liste « a) … b) … c) … », un repère abîmé (« ex », « e> », « e] ») juste après le précédent
-// est forcément la lettre suivante : « d) 10 ex -27+27j » -> « d) 10 e) -27+27j »
+// lettres que le lecteur confond, pour un repère « x) » : on attend e) et on lit c), etc.
+const CONFUS = { e: 'c', c: 'e', f: 'lt', h: 'b', b: 'h', g: 'q' };
+const suivante = (l) => String.fromCharCode(l.charCodeAt(0) + 1);
+const confondu = (lu, attendu) => lu !== attendu && (CONFUS[attendu] || '').includes(lu);
+
+// dans une liste « a) … b) … c) … », un repère abîmé (« ex », « e> », « e] ») ou confondu (« c) »)
+// juste après le précédent est forcément la lettre suivante : « d) 10 ex -27+27j » -> « d) 10 e) -27+27j »
 function reparerListe(ligne) {
   if ((ligne.match(/\b[a-h]\)/g) || []).length < 2) return ligne;
   const mots = ligne.split(' ');
   let der = null;
   for (let k = 0; k < mots.length; k++) {
-    const m = mots[k].match(/^([a-h])\)$/);
-    if (m) { der = m[1]; continue; }
+    const m = mots[k].match(/^([a-z])\)$/);
+    if (m && der && confondu(m[1], suivante(der))) { der = suivante(der); mots[k] = der + ')'; continue; }
+    if (m) { if (m[1] <= 'h') der = m[1]; continue; }
     if (!der || k === 0 || k + 1 >= mots.length) continue;
     const suiv = String.fromCharCode(der.charCodeAt(0) + 1);
     // le mot d'avant doit être un nombre de la liste, le mot d'après le début d'une expression
@@ -144,8 +159,19 @@ function reparerListe(ligne) {
 
 // petites corrections fréquentes après lecture
 export function nettoyer(t) {
-  const L = t
+  const L = corrigerMots(t)
     .replace(/^\s*[eé]?xercice\s*(\d+)/gim, 'Exercice $1')
+    // « g )-3+4j » -> « g) -3+4j » ; après un repère, « =3+4j » -> « -3+4j » et « I0 » -> « 10 »
+    .replace(/(^|\s)([a-h])\s+\)/gm, '$1$2)')
+    .replace(/(^|\s)([a-h]\))\s*=\s*(?=[\d√(j])/gm, '$1$2 -')
+    .replace(/(^|\s)([a-h]\))\s*[Il](?=\d)/gm, '$1$2 1')
+    // définitions abîmées : « On pose z1 -2-√3j z2=… » -> « On pose z1=-2-√3j et z2=… » ; « √3jctz2= » -> « √3j et z2= »
+    .replace(/\b(pose|[sS]oit)\s+(z\d?)\s+(?=[-−+]?[\d√(j])/g, '$1 $2=')
+    .replace(/([\dj)])\s*ct\s*(?=z\d?\s*=)/g, '$1 et ')
+    .replace(/(\bz\d\s*=\s*[^\s=,;]+)\s+(?=z\d\s*=)/g, '$1 et ')
+    // « f argument » -> « l'argument » ; « Ea déduire » -> « En déduire »
+    .replace(/(^|\s)[fiIl]\s+(?=(?:argument|affixe)\b)/gm, "$1l'")
+    .replace(/\b[EÉ][anu]\s+(?=déduire)/g, 'En ')
     // débris avant « a) » : « ( a) », « & c) »
     .replace(/^[\s(&{|.,]+(?=[a-h]\s*\))/gim, '')
     .replace(/^([a-h])\s*\)/gim, '$1)')
@@ -156,6 +182,12 @@ export function nettoyer(t) {
     .replace(/\n{3,}/g, '\n\n')
     .split('\n')
     .map(reparerListe);
+  // repère confondu en début de ligne : après « d) Calculer… », la ligne « c) En déduire… » est la e)
+  for (let k = 1; k < L.length; k++) {
+    const m = L[k].match(/^\s*([a-z])\)/);
+    const avant = [...L[k - 1].matchAll(/\b([a-h])\)/g)].pop();
+    if (m && avant && confondu(m[1], suivante(avant[1]))) L[k] = L[k].replace(/^(\s*)[a-z]\)/, `$1${suivante(avant[1])})`);
+  }
   // marqueur perdu en début de ligne : après « … e) … », la ligne « 02√3-2j g) … » devient « f) 2√3-2j g) … »
   for (let k = 1; k < L.length; k++) {
     if (/^\s*[a-h]\)/.test(L[k])) continue;

@@ -3,7 +3,7 @@
 
 import { parse, normalize } from '../../parse/parser.js';
 
-const KNOWN = ['arctan', 'atan', 'sqrt', 'exp', 'conj', 'cos', 'sin', 'tan', 'pi', 'frac', 'dfrac', 'left', 'right', 'cdot', 'times', 'mathrm', 'overline', 'text'];
+const KNOWN = ['arctan', 'atan', 'sqrt', 'exp', 'conj', 'arg', 'cos', 'sin', 'tan', 'pi', 'frac', 'dfrac', 'left', 'right', 'cdot', 'times', 'mathrm', 'overline', 'text'];
 
 export const sansAccents = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
@@ -81,9 +81,14 @@ export function detecterTache(txt) {
   const t = { };
   if (has(/arctan|atan/) && has(/dedui|valeur exacte|calcul|simplifi|en deduire|exprim/)) t.arctan = true;
   if (has(/partie reelle|partie imaginaire|\bre\s*\(|\bim\s*\(|\bre\b.*\bim\b/)) t.reim = true;
-  if (has(/module/)) t.module = true;
-  if (has(/argument/)) t.argument = true;
-  if (has(/forme exponentielle|forme expo|forme polaire|forme euler|re\^/)) t.exp = true;
+  // « |z1| » et « arg(z1) » s'écrivent aussi sans les mots module / argument
+  if (has(/module/) || /\|[^|]+\|/.test(txt)) t.module = true;
+  if (has(/argument|\barg\b/)) t.argument = true;
+  // « en passant par la forme exponentielle » : c'est la méthode, pas la forme demandée
+  // (« Donner la forme exponentielle de (1+j)⁵ en utilisant la forme exponentielle de 1+j » la demande quand même)
+  const sansMethode = low.replace(/(par|utilisant|l.aide de|grace a|avec)\s+((la|les)\s+)?formes?\s+expo\w*/g, '');
+  if (sansMethode !== low) t.viaExp = true;
+  if (/forme exponentielle|forme expo|forme polaire|forme euler|re\^/.test(sansMethode) || /re\^/.test(ns)) t.exp = true;
   if (has(/forme trigo/)) t.trig = true;
   if (has(/forme algebrique|forme cartesienne|a\s*\+\s*[bi]?j|sous la forme a|calcul|simplifi|developp|recalcul/)) t.alg = true;
   if (has(/conjugu/) && !has(/(avec|par|grace a|en utilisant|en multipliant)\s+(le|par le)?\s*conjugu/)) t.conj = true;

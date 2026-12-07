@@ -1,6 +1,6 @@
 # Maths hors ligne : nombres complexes
 
-Appli pour téléphone qui résout les exercices de nombres complexes (BUT GEII, notation j) **étape par étape, sans internet**.
+Appli pour téléphone qui résout les exercices de nombres complexes (notation j) **étape par étape, sans internet**.
 
 **Ouvrir l'appli : https://kiinos1234-max.github.io/maths-hors-ligne/**
 
@@ -17,9 +17,11 @@ Appli pour téléphone qui résout les exercices de nombres complexes (BUT GEII,
 
 ## Pour les développeurs
 - Aucune étape de construction : modules JavaScript servis tels quels.
-- Après toute modification : `node outils/maj-sw.js` (met à jour la liste des fichiers mis en cache et la version).
+- Après toute modification : `node outils/maj-sw.js` (met à jour la liste des fichiers mis en cache et les versions). La liste vient de git : un nouveau fichier doit d'abord être ajouté (`git add`).
+- Une nouvelle version s'installe en arrière-plan et sert à l'ouverture suivante. Le modèle (.onnx et .wasm, ~42 Mo) a son propre cache : il n'est retéléchargé que s'il change.
+- En local (`localhost`), le service worker sert d'abord les fichiers du disque : les modifications se voient tout de suite.
 
 ## Licences des éléments inclus
 - KaTeX (affichage des formules) : MIT — `vendor/katex/LICENCE-katex.md`
-- ONNX Runtime Web (calcul du modèle) : MIT — `vendor/ort/LICENCE-onnxruntime.md`
-- Modèle Pix2Text-MFR 1.5 (lecture des formules), converti et compressé : MIT — `vendor/mfr/LICENCE-pix2text-mfr.md`
+- ONNX Runtime Web (calcul du modèle) : MIT — `vendor/ort/LICENCE-onnxruntime.md`, composants tiers — `vendor/ort/ThirdPartyNotices.txt`
+- Modèle Pix2Text-MFR 1.5 (lecture des formules), converti et compressé : MIT — `vendor/mfr/LICENCE.md` (fiche du modèle : `vendor/mfr/LICENCE-pix2text-mfr.md`)

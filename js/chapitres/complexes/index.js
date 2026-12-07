@@ -59,7 +59,8 @@ export function resoudre(texte, forcer = 'auto') {
     for (const [k, v] of Object.entries(defsTxt)) {
       if (/^[A-Z]$|^Ω$/.test(k)) pts[k] = v; else vars[k] = v;
     }
-    const env = withLabels(vars);
+    // les points aussi : « Placer A » ne doit pas laisser A sans valeur
+    const env = withLabels(defsTxt);
     const ptsVal = {};
     for (const [k, v] of Object.entries(pts)) {
       try { ptsVal[k] = evalAlg(substitute(v.tree, env), []); } catch { /* ignoré */ }
@@ -75,15 +76,21 @@ export function resoudre(texte, forcer = 'auto') {
       try {
         const ti = detecterTache(it.texte);
         const geo = (ti.geo || (tc.geo && !ex.items.length)) && Object.keys(ptsVal).length > 0;
-        if (geo || (tc.geo && Object.keys(ptsVal).length && !extraireExpressionHors(it.texte, defsTxt))) {
+        let ex1 = extraireExpressionHors(it.texte, defsTxt);
+        // « A', image de A par r » : une question qui ne cite que des points est de la géométrie
+        const vq = ex1 ? [...freeVars(ex1.tree)] : [];
+        const quePoints = !ex1 || (vq.length > 0 && vq.every((v) => pts[v]));
+        if (geo || (tc.geo && Object.keys(ptsVal).length && quePoints)) {
           const txt = it.seul ? it.texte : `${ex.consigne} ${it.texte}`;
-          const res = resoudreGeometrie(txt, ptsVal, sansAccents(txt.toLowerCase()));
-          res.forEach((r, i) => blocs.push({ titre: i ? '' : it.marque, ...r }));
+          const res = resoudreGeometrie(txt, ptsVal, sansAccents(txt.toLowerCase()), it.texte);
+          // une seule réponse par question (« les longueurs AC et BC » donne deux résultats)
+          blocs.push({ titre: it.marque, phrase: res.map((r) => r.phrase).join(' '), etapes: res.flatMap((r) => r.etapes) });
           continue;
         }
         let tache = forcer !== 'auto' ? forcer : choisir(ti, prev) || choisir(tc, null) || 'tout';
         if (ti.arctan) tache = 'arctan';
-        const ex1 = extraireExpressionHors(it.texte, defsTxt) || (it.seul ? null : null);
+        // « |z1| et arg(z1) » : on étudie z1 (la tâche module / argument est déjà repérée)
+        if (ex1 && ex1.tree.t === 'fn' && (ex1.tree.name === 'abs' || ex1.tree.name === 'arg')) ex1 = { ...ex1, tree: ex1.tree.a };
         if (!ex1) {
           // seulement une définition (z = …) : on la traite
           const ks = Object.keys(vars);
@@ -100,7 +107,7 @@ export function resoudre(texte, forcer = 'auto') {
         if (unknown.length) throw new Error(`Je ne connais pas la valeur de ${unknown.join(', ')}. Écris par exemple « ${unknown[0]} = 1+2j ».`);
         const tree = substitute(ex1.tree, env);
         const nm = ex1.tree.t === 'var' ? toLatex(ex1.tree) : (Object.keys(vars).length ? toLatex(ex1.tree) : 'z');
-        bloc.enonce = ex1.tree.t === 'var' ? `${nm}=${toLatex(vars[ex1.tree.name].tree)}` : toLatex(ex1.tree);
+        bloc.enonce = ex1.tree.t === 'var' ? `${nm}=${toLatex(defsTxt[ex1.tree.name].tree)}` : toLatex(ex1.tree);
         bloc.tache = (TACHES.find((x) => x.id === tache) || { nom: { module: 'Module', argument: 'Argument' }[tache] || tache }).nom;
         Object.assign(bloc, run(tache, tree, nm, memoire, ti, tc));
         if (ti.placer || tc.placer) bloc.complement = (bloc.complement || '') + ' Pour placer le point : abscisse = partie réelle, ordonnée = partie imaginaire.';
@@ -115,8 +122,9 @@ export function resoudre(texte, forcer = 'auto') {
 }
 
 // expression de la question, en ignorant ce qui n'est qu'une définition (z1 = …)
+// la définition s'arrête à « , », « ; », au retour à la ligne ou à un point de fin de phrase (pas au point décimal)
 function extraireExpressionHors(t, defs) {
-  const cleaned = t.replace(/(?:^|\s)(z\s*_?\s*\{?\s*\w+\s*\}?|[A-Z])\s*=\s*[^,;]+/g, ' ');
+  const cleaned = t.replace(/(?:^|\s)(z\s*_?\s*\{?\s*\w*\s*\}?|[A-Z])\s*=\s*(?:[^,;.\n]|\.(?=\S))+/g, ' ');
   return extraireExpression(cleaned);
 }
 
@@ -124,7 +132,7 @@ function run(tache, tree, nm, memoire, ti, tc) {
   switch (tache) {
     case 'reim': return tReIm(tree, nm);
     case 'alg': {
-      const r = tAlg(tree, nm);
+      const r = tAlg(tree, nm, ti.viaExp || tc.viaExp);
       // si on avait trouvé l'argument « avec des arctan », on complète avec l'angle exact
       const f = memoire.find((m) => m.nom === nm && m.brut && !m.exact);
       if (f) {

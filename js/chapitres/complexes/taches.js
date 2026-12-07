@@ -103,11 +103,23 @@ export function tReIm(n, nm) {
   };
 }
 
-export function tAlg(n, nm) {
+export function tAlg(n, nm, viaExp = false) {
   const S = [];
-  const z = algebraique(n, S);
+  let z, e = '';
+  // « en passant par la forme exponentielle » : re^{jθ} d'abord (puissances…), puis cos et sin
+  if (viaExp && !isExpLeafOnly(n)) {
+    try {
+      const T = [];
+      const v = evalExp(n, T), th = principal(v.th, T), w = expToAlg(v.r, th, T);
+      if (!w.isApprox) { S.push(...T); e = expLatex(v.r, th); z = w; }
+    } catch { /* on calcule en algébrique */ }
+    // angle non remarquable (cos et sin seulement approchés) ou nombre nul : le calcul algébrique reste exact
+    if (!z) S.push({ texte: 'Ici la forme exponentielle ne donne pas de valeur exacte (l\'angle n\'est pas remarquable) : on calcule directement sous forme algébrique.' });
+  }
+  if (!z) z = algebraique(n, S);
+  if (e === z.latex()) e = '';
   const a = z.isApprox ? '' : (ap(z.re) || ap(z.im) ? ` ${M(`\\approx ${z.approxLatex()}`)}` : '');
-  return { phrase: `Sous forme algébrique : ${M(`${nm}=${z.latex()}`)}${a}.`, etapes: S, valeur: z };
+  return { phrase: `Sous forme algébrique : ${M(`${nm}=${e ? `${e}=` : ''}${z.latex()}`)}${a}.`, etapes: S, valeur: z };
 }
 
 export function tConj(n, nm) {
@@ -122,7 +134,7 @@ export function tModArg(n, nm, quoi = 'modarg', methode = 'auto') {
   const S = [];
   const { r, th, brut } = moduleArgument(n, S, nm, methode);
   const ms = `${M(`|${nm}|=${withAp(r)}`)}`;
-  const as = `${M(`\\arg ${/[+\-]|frac/.test(nm) ? par(nm) : nm}=${th.latex()}`)} ${M(`\\approx ${approx(th)}`)} rad`;
+  const as = `${M(`\\arg ${/[+\-]|frac|\}./.test(nm) ? par(nm) : nm}=${th.latex()}`)} ${M(`\\approx ${approx(th)}`)} rad`;
   let phrase;
   if (quoi === 'module') phrase = `Le module de ${M(nm)} est ${ms}.`;
   else if (quoi === 'argument') phrase = `L'argument de ${M(nm)} (dans \\(]-\\pi\\,;\\pi]\\)) est ${as}.`;
@@ -166,18 +178,24 @@ export function tArctan(n, memoire = []) {
   const { angleValue } = calcAngle;
   const E = angleValue(n);
   if (E.isApprox || E.atans.length === 0) throw new Error('Je ne trouve pas d\'arctan exploitable dans cette expression.');
-  // 1) avec un résultat déjà trouvé de deux façons (DS : z2/z1)
+  // 1) avec un résultat déjà trouvé de deux façons (DS : z2/z1) : E = ±brut + kπ
+  // (on compare avec arctan(-x) = -arctan(x) : π - arctan(a) - arctan(b) donne aussi arctan(a) + arctan(b))
+  const impair = (A) => Angle.pi(A.pi).add(new Angle(new Q(0n), A.atans.map((t) => (t.x.sign() < 0 ? { c: -t.c, x: t.x.neg() } : t))));
   for (const f of memoire) {
     if (!f.brut || !f.exact || f.brut.isApprox) continue;
-    const diff = E.sub(f.brut);
-    if (diff.atans.length === 0 && !diff.isApprox) {
-      // E = brut + diff·π  et  brut = exact + 2kπ
+    for (const s of [1, -1]) {
+      const diff = impair(E).sub(impair(f.brut).times(s));
+      if (diff.atans.length || diff.isApprox) continue;
+      // E = s·brut + diff·π  et  brut = exact + 2kπ
       const k = Math.round((f.brut.value() - f.exact.value()) / (2 * Math.PI));
       const brutExact = f.exact.addPi(new Q(BigInt(2 * k)));
-      const val = brutExact.add(Angle.pi(diff.pi));
+      const val = brutExact.times(s).add(Angle.pi(diff.pi));
+      const dp = diff.pi.isZero() ? '' : (diff.pi.sign() > 0 ? '+' : '') + piLatex(diff.pi);
+      const moins = (x) => (s > 0 ? x : `-\\left(${x}\\right)`);
+      const impaire = E.sub(f.brut.times(s)).atans.length ? ' (avec \\(\\arctan(-x)=-\\arctan(x)\\))' : '';
       S.push({ texte: `On a trouvé l'argument de \\(${f.nom}\\) de deux façons : avec les arctan, puis avec un angle exact. Deux arguments d'un même nombre sont égaux à \\(2\\pi\\) près.`, math: `${f.brut.latex()}=${f.exact.latex()}${k === 0 ? '' : `${k > 0 ? '+' : '-'}${Math.abs(2 * k)}\\pi`}` });
       S.push({ texte: 'On compare les valeurs approchées pour trouver le bon nombre de tours :', math: `${f.brut.latex()}\\approx ${approx(f.brut)}\\quad\\text{et}\\quad ${brutExact.latex()}\\approx ${approx(brutExact)}` });
-      S.push({ texte: 'On isole l\'expression demandée :', math: `${E.latex()}=${brutExact.latex()}${diff.pi.isZero() ? '' : (diff.pi.sign() > 0 ? '+' : '') + piLatex(diff.pi)}=${val.latex()}` });
+      S.push({ texte: `On isole l'expression demandée${impaire} :`, math: `${E.latex()}=${s > 0 ? '' : `${moins(f.brut.latex())}${dp}=`}${moins(brutExact.latex())}${dp}=${val.latex()}` });
       S.push({ texte: 'Vérification à la calculatrice :', math: `${E.latex()}\\approx ${approx(E, 3)}\\quad\\text{et}\\quad ${val.latex()}\\approx ${approx(val, 3)}\\ \\checkmark` });
       return { phrase: `${M(`${E.latex()}=${val.latex()}`)} ${M(`\\approx ${approx(val)}`)}.`, etapes: S };
     }

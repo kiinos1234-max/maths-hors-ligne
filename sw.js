@@ -1,6 +1,9 @@
 // Service worker : met toute l'appli en cache pour qu'elle marche SANS INTERNET.
-// La liste et la version sont mises à jour par « node outils/maj-sw.js ».
-const VERSION = '0fe7ff0498';
+// La liste et les versions sont mises à jour par « node outils/maj-sw.js ».
+// Deux caches : le code (petit, change souvent) et le modèle de lecture des photos (.onnx et .wasm, ~42 Mo,
+// change rarement), pour qu'une modification du code ne fasse pas retélécharger le modèle.
+const VERSION = '60039c4d35';
+const VERSION_GROS = 'dee53a6ad0';
 const FICHIERS = [/*LISTE*/
   './css/app.css',
   './icons/icon-192.png',
@@ -19,6 +22,7 @@ const FICHIERS = [/*LISTE*/
   './js/ocr/latex2texte.js',
   './js/ocr/lecteur.worker.js',
   './js/ocr/mfr.js',
+  './js/ocr/mots.js',
   './js/ocr/page.js',
   './js/parse/parser.js',
   './js/ui/app.js',
@@ -54,14 +58,47 @@ const FICHIERS = [/*LISTE*/
   './vendor/ort/ort-wasm-simd-threaded.wasm',
   './vendor/ort/ort.wasm.min.js',
 ];
-const CACHE = 'maths-hors-ligne-' + VERSION;
+const CODE = 'maths-hors-ligne-' + VERSION;
+const GROS = 'maths-hors-ligne-modele-' + VERSION_GROS;
+const estGros = (u) => /\.(onnx|wasm)$/.test(u);
+// « no-cache » : jamais une vieille copie gardée par le navigateur (GitHub Pages la laisse 10 min)
+const frais = (u) => new Request(u, { cache: 'no-cache' });
+// en local (développement) : les fichiers du disque d'abord, pour voir tout de suite les modifications
+const DEV = ['localhost', '127.0.0.1'].includes(location.hostname);
 
+// télécharge ce qui manque, fichier par fichier (une coupure ne fait pas tout perdre) ; vrai si tout est là
+let enCours = null;
+function completer() {
+  return enCours || (enCours = (async () => {
+    const [c, g] = await Promise.all([caches.open(CODE), caches.open(GROS)]);
+    const r = await Promise.allSettled(['./', ...FICHIERS].map(async (u) => {
+      const k = estGros(u) ? g : c;
+      if (!(await k.match(u))) await k.add(frais(u));
+    }));
+    return r.every((x) => x.status === 'fulfilled');
+  })().finally(() => { enCours = null; }));
+}
+
+// une nouvelle version s'installe en arrière-plan et sert à l'ouverture suivante (pas de skipWaiting)
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', ...FICHIERS])).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    // le code d'un seul bloc : tout ou rien
+    await (await caches.open(CODE)).addAll(['./', ...FICHIERS.filter((u) => !estGros(u))].map(frais));
+    // mise à jour : il faut aussi tout le modèle, sinon l'ancienne version (complète) reste en place ;
+    // 1re installation : le modèle se télécharge juste après, à la demande de la page (message « etat »)
+    if (self.registration.active && !(await completer())) throw new Error('modèle incomplet');
+  })());
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('maths-hors-ligne-') && k !== CACHE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
+  // une version plus récente est déjà en train de s'installer : on ne touche à rien (sinon on effacerait ses caches),
+  // c'est elle qui fera le ménage en s'activant
+  const menage = self.registration.installing ? Promise.resolve()
+    : caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('maths-hors-ligne-') && k !== CODE && k !== GROS).map((k) => caches.delete(k))));
+  e.waitUntil(menage.then(() => self.clients.claim()));
+});
+// la page demande l'état : on complète ce qui manque, puis on lui dit si tout est prêt pour le hors ligne
+self.addEventListener('message', (e) => {
+  if (e.data === 'etat') e.waitUntil(completer().then((complet) => e.source.postMessage({ complet })));
 });
 
 // En-têtes qui permettent au lecteur de formules d'utiliser plusieurs cœurs du téléphone
@@ -79,23 +116,21 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   const url = new URL(req.url);
   url.search = '';
-  // gros fichiers (modèle, moteur de calcul du modèle, polices) : cache d'abord
-  const gros = url.pathname.includes('/vendor/');
+  const gros = estGros(url.pathname);
   e.respondWith((async () => {
-    const c = await caches.open(CACHE);
-    const cache = async () => (await c.match(url.href)) || (req.mode === 'navigate' ? await c.match('./') : null);
-    if (gros) {
-      const hit = await cache();
-      if (hit) return isoler(hit);
-    }
-    // code de l'appli : version en ligne si possible (mises à jour), sinon le cache
+    // tout est versionné : le cache d'abord, le réseau seulement si le fichier manque ;
+    // seulement les caches de CETTE version (ceux d'une autre version peuvent exister en même temps)
+    const hit = await (await caches.open(gros ? GROS : CODE)).match(url.href);
+    if (hit && !DEV) return isoler(hit);
     try {
-      const rep = await Promise.race([fetch(req, { cache: 'no-cache' }), new Promise((_, ko) => setTimeout(ko, 4000))]);
-      if (rep.ok) c.put(url.href, rep.clone());
+      const rep = await fetch(gros ? frais(url.href) : req);
+      // morceau du modèle absent du cache : on le range pour la prochaine fois
+      if (gros && !hit && rep.ok) { const copie = rep.clone(); e.waitUntil(caches.open(GROS).then((g) => g.put(url.href, copie))); }
       return isoler(rep);
     } catch {
-      const hit = await cache();
-      return hit ? isoler(hit) : new Response('Hors ligne et fichier absent du cache.', { status: 503 });
+      // hors ligne : page inconnue -> l'appli
+      const secours = hit || (req.mode === 'navigate' && (await (await caches.open(CODE)).match('./')));
+      return secours ? isoler(secours) : new Response('Hors ligne et fichier absent du cache.', { status: 503 });
     }
   })());
 });

@@ -189,16 +189,26 @@ $('photo-fermer').addEventListener('click', () => { $('photo').hidden = true; })
 // ---------- hors ligne ----------
 const hl = $('etat-hl');
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => { hl.textContent = 'Mode hors ligne indisponible ici (il faut une adresse https).'; });
-  navigator.serviceWorker.ready.then(async () => {
-    const ks = await caches.keys();
-    hl.textContent = ks.some((k) => k.startsWith('maths-hors-ligne-'))
-      ? '✅ Prête hors ligne : tu peux couper internet.'
-      : 'Téléchargement pour le hors ligne en cours…';
+  const coupe = "Téléchargement interrompu : rouvre l'appli avec internet.";
+  // première visite (avant et juste après le rechargement automatique) : le modèle se télécharge
+  if (!navigator.serviceWorker.controller || sessionStorage.getItem('rechargé')) hl.textContent = 'Téléchargement pour le hors ligne en cours (environ 43 Mo la première fois)…';
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    // première installation ratée (coupure) : le service worker est abandonné
+    const w = reg.installing;
+    w?.addEventListener('statechange', () => { if (w.state === 'redundant' && !reg.active) hl.textContent = coupe; });
+  }, () => { hl.textContent = 'Mode hors ligne indisponible ici (il faut une adresse https).'; });
+  // le service worker complète ce qui manque (modèle ~42 Mo compris), puis dit si tout est en cache
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    hl.textContent = e.data.complet ? '✅ Prête hors ligne : tu peux couper internet.' : coupe;
   });
-  // première installation : on recharge une fois pour activer le calcul sur plusieurs cœurs
+  navigator.serviceWorker.ready.then((reg) => {
+    navigator.storage?.persist?.();
+    reg.active.postMessage('etat');
+  });
+  // première installation : on recharge une fois pour activer le calcul sur plusieurs cœurs,
+  // mais pas si l'élève est en train de travailler (texte tapé ou écran photo ouvert)
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!self.crossOriginIsolated && !sessionStorage.getItem('rechargé')) { sessionStorage.setItem('rechargé', '1'); location.reload(); }
+    if (!self.crossOriginIsolated && !sessionStorage.getItem('rechargé') && !ta.value.trim() && $('photo').hidden) { sessionStorage.setItem('rechargé', '1'); location.reload(); }
   });
 } else hl.textContent = "Ouvre l'appli depuis son adresse internet pour l'installer.";
 window.__solveur = { resoudreTexte, afficher };

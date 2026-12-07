@@ -11,6 +11,8 @@ function charger(base, fils) {
     importScripts(base + 'vendor/ort/ort.wasm.min.js');
     ort.env.wasm.wasmPaths = base + 'vendor/ort/';
     ort.env.wasm.numThreads = fils;
+    // plusieurs fils : si l'un ne démarre pas, on abandonne au bout de 30 s (mfr.js repasse alors à un seul fil)
+    if (fils > 1) ort.env.wasm.initTimeout = 30000;
     const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
     const [enc, pas] = await Promise.all([
       ort.InferenceSession.create(base + 'vendor/mfr/encodeur.onnx', opt),

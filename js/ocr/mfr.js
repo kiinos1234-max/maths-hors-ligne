@@ -39,19 +39,32 @@ function creerFil(fils) {
   return { w, demander, occupe: () => attente.size };
 }
 
+// démarre un fil de calcul ; s'il échoue, on l'arrête (sinon chaque essai en garde un de plus en mémoire)
+async function demarrer(fils) {
+  const f = creerFil(fils);
+  try {
+    await f.demander({ type: 'charger' });
+    return f;
+  } catch (e) {
+    f.w.terminate();
+    // pas de WebAssembly SIMD : navigateur trop ancien (ex. iPhone avant iOS 16.4)
+    throw /SIMD/i.test(e.message) ? new Error("La lecture de photo demande un navigateur plus récent (iPhone : iOS 16.4 ou plus). Tape l'exercice au clavier.") : e;
+  }
+}
+
 export function charger() {
   if (pret) return pret;
   pret = (async () => {
+    // avant les fils de calcul : un échec ici ne laisse aucun fil ouvert
+    const vocab = await fetch(BASE + 'vendor/mfr/vocab.json').then((r) => r.json());
     const coeurs = navigator.hardwareConcurrency || 2;
     let fils = self.crossOriginIsolated ? Math.min(4, coeurs) : 1;
-    let f = creerFil(fils);
-    try { await f.demander({ type: 'charger' }); } catch (e) {
+    let f;
+    try { f = await demarrer(fils); } catch (e) {
       // pas de calcul sur plusieurs cœurs possible ici : on recommence avec un seul
       if (fils === 1) throw e;
-      f.w.terminate(); fils = 1; f = creerFil(1);
-      await f.demander({ type: 'charger' });
+      fils = 1; f = await demarrer(1);
     }
-    const vocab = await fetch(BASE + 'vendor/mfr/vocab.json').then((r) => r.json());
     return { f, vocab, octets: tableOctets(), fils };
   })();
   pret.catch(() => { pret = null; });

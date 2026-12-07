@@ -1,4 +1,4 @@
-// Calculs pas à pas sur les complexes (méthodes du cours BUT GEII, on écrit j).
+// Calculs pas à pas sur les complexes (méthodes du cours, on écrit j).
 // Chaque fonction ajoute ses étapes dans le tableau S : { texte, math }.
 
 import { Q } from '../../core/rational.js';

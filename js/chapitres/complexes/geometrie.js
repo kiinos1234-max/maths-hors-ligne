@@ -28,9 +28,12 @@ function distance(pts, P, Q, S) {
   return d;
 }
 
-export function resoudreGeometrie(texte, pts, low) {
+// texte : consigne + question ; question : la question seule (pour ne pas répondre à la consigne)
+export function resoudreGeometrie(texte, pts, low, question = texte) {
   const out = [];
   const names = Object.keys(pts);
+  // O sans affixe donnée : c'est l'origine du repère
+  if (!pts.O) pts = { ...pts, O: C.of(0) };
   const need = (...ns) => { for (const n of ns) if (!pts[n]) throw new Error(`Il me manque l'affixe du point ${n}.`); };
 
   // ---- rectangle / carré / parallélogramme ABCD
@@ -47,16 +50,28 @@ export function resoudreGeometrie(texte, pts, low) {
   // ---- rotation
   if (/rotation/.test(low)) { out.push(rotation(texte, low, pts)); return out; }
   // ---- triangle
-  const tri = texte.match(/triangle\s+([A-Z])\s*([A-Z])\s*([A-Z])/i);
-  if (tri) { out.push(triangle(tri.slice(1, 4).map((x) => x.toUpperCase()), pts, low)); return out; }
-  // ---- milieu
-  const mil = texte.match(/milieu\s+(?:du segment\s+|de\s+)?\[?\s*([A-Z])\s*([A-Z])\s*\]?/i);
+  // « triangle ABC », « ABC est un triangle… », « ABM soit rectangle isocèle » (pas de drapeau i :
+  // « triangle rectangle » n'est pas le triangle REC). D'abord dans la question : « Soit ABC un triangle »
+  // dans la consigne ne doit pas répondre à « Calculer les longueurs » ni à « milieu de [AB] ».
+  const triDe = (s) => s.match(/[Tt]riangle\s+([A-Z])\s*([A-Z])\s*([A-Z])\b/) || s.match(/\b([A-Z])([A-Z])([A-Z])\b(?=[^.?!]*(?:[Tt]riangle|rectangle|isoc[eè]le|[ée]quilat[ée]ral))/);
+  const triQ = triDe(question);
+  const tri = triQ || (!/milieu|distance|longueur|vecteur|\bangle|image/.test(sansAcc(question.toLowerCase())) && triDe(texte));
+  if (tri) {
+    const T3 = tri.slice(1, 4);
+    // un seul sommet inconnu (« les points M tels que ABM soit… ») : on le cherche
+    out.push(T3.filter((n) => !pts[n]).length === 1 ? pointTriangle(T3, pts, triQ ? `${question} ${texte}` : texte) : triangle(T3, pts, low));
+    return out;
+  }
+  // ---- milieu : « milieu de [AB] », « milieu I du segment [AC] », « I, milieu de [AB] »
+  // (pas de drapeau i : sinon « milieu I du » se lit comme le segment [ID])
+  const mil = texte.match(/[Mm]ilieu\s+(?:([A-Z])\s+)?(?:du\s+segment\s+|de\s+)?\[?\s*([A-Z])\s*([A-Z])\s*\]?/);
   if (mil) {
-    const [P, Q] = [mil[1].toUpperCase(), mil[2].toUpperCase()]; need(P, Q);
+    const [P, Q] = [mil[2], mil[3]]; need(P, Q);
+    const I = mil[1] || (texte.match(/\b([A-Z])\s*,?\s+(?:est\s+)?(?:le\s+)?milieu/) || [])[1] || 'I';
     const S = [];
     const s = pts[P].add(pts[Q]), m = s.scale(R.rat(1).div(R.int(2)));
-    S.push({ texte: 'Milieu : on fait la moyenne des deux affixes.', math: `z_I=\\dfrac{${zz(P)}+${zz(Q)}}{2}=\\dfrac{${P_(pts[P])}+${P_(pts[Q])}}{2}=\\dfrac{${s.latex()}}{2}=${m.latex()}` });
-    out.push({ phrase: `Le milieu de \\([${P}${Q}]\\) a pour affixe ${M(m.latex())}.`, etapes: S });
+    S.push({ texte: 'Milieu : on fait la moyenne des deux affixes.', math: `${zz(I)}=\\dfrac{${zz(P)}+${zz(Q)}}{2}=\\dfrac{${P_(pts[P])}+${P_(pts[Q])}}{2}=\\dfrac{${s.latex()}}{2}=${m.latex()}` });
+    out.push({ phrase: `Le milieu ${M(I)} de \\([${P}${Q}]\\) a pour affixe ${M(`${zz(I)}=${m.latex()}`)}.`, etapes: S });
   }
   // ---- angle (AB, AC)
   const ang = texte.match(/\(\s*\\?(?:overrightarrow\{)?\s*([A-Z])([A-Z])\}?\s*[,;]\s*\\?(?:overrightarrow\{)?\s*([A-Z])([A-Z])\}?\s*\)/);
@@ -120,8 +135,45 @@ function triangle([A, B, Cc], pts, low) {
       S.push({ texte: `Réciproque de Pythagore : le plus grand côté au carré est égal à la somme des carrés des deux autres.`, math: `${sq(h).latex()}=${sq(x).latex()}+${sq(y).latex()}` });
     }
   }
-  const nat = facts.length ? facts.join(' et ') : 'quelconque (ni isocèle, ni rectangle)';
+  const V = (facts.find((f) => f.startsWith('rectangle')) || '').slice(-1);
+  if (!V) {
+    // justification : pas d'angle droit (on teste le plus grand côté)
+    const [, h, x, y] = tests.reduce((m, t) => (t[1].toNumber() > m[1].toNumber() ? t : m));
+    S.push({ texte: 'Pythagore : le plus grand côté au carré n\'est pas égal à la somme des carrés des deux autres, donc pas d\'angle droit.', math: `${sq(h).latex()}\\neq ${sq(x).latex()}+${sq(y).latex()}` });
+  }
+  const nat = V && facts.includes(`isocèle en ${V}`) ? `rectangle isocèle en ${V}` : facts.length ? facts.join(' et ') : 'quelconque (ni isocèle, ni rectangle)';
   return { phrase: `Le triangle ${M(`${A}${B}${Cc}`)} est ${nat}.`, etapes: S };
+}
+
+// triangle PQX rectangle isocèle, X inconnu : X s'obtient par un quart de tour (on multiplie par j ou par -j)
+function pointTriangle(T3, pts, texte) {
+  const X = T3.find((n) => !pts[n]);
+  const [P, Q] = T3.filter((n) => pts[n]);
+  const en = (sansAcc(texte).match(/(?:[Rr]ectangle\s+(?:et\s+)?[Ii]socele|[Ii]socele\s+(?:et\s+)?[Rr]ectangle)\s+en\s+([A-Z])/) || [])[1];
+  if (!T3.includes(en)) throw new Error(`Il me manque l'affixe du point ${X} (je sais le trouver si le triangle est « rectangle isocèle en … »).`);
+  const S = [];
+  let O, u; // X = O ± j·u
+  if (en === X) {
+    S.push({ texte: `Rectangle isocèle en \\(${X}\\) : l'hypoténuse est \\([${P}${Q}]\\). Son milieu \\(I\\) vérifie \\(I${X}=I${P}=I${Q}\\) et \\((I${X})\\perp(${P}${Q})\\). On tourne donc \\(\\overrightarrow{I${Q}}\\) d'un quart de tour autour de \\(I\\) : \\(${zz(X)}=z_I\\pm j\\left(${zz(Q)}-z_I\\right)\\).` });
+    const s = pts[P].add(pts[Q]);
+    O = s.scale(R.rat(1).div(R.int(2)));
+    u = pts[Q].sub(O);
+    S.push({ texte: 'Milieu de l\'hypoténuse, puis le vecteur à tourner :', math: `z_I=\\dfrac{${zz(P)}+${zz(Q)}}{2}=\\dfrac{${s.latex()}}{2}=${O.latex()}\\\\${zz(Q)}-z_I=${P_(pts[Q])}-${P_(O)}=${u.latex()}` });
+  } else {
+    const Y = en === P ? Q : P;
+    S.push({ texte: `Rectangle isocèle en \\(${en}\\) : \\(${en}${X}=${en}${Y}\\) et l'angle en \\(${en}\\) est droit. On tourne donc \\(\\overrightarrow{${en}${Y}}\\) d'un quart de tour autour de \\(${en}\\) : \\(${zz(X)}=${zz(en)}\\pm j\\left(${zz(Y)}-${zz(en)}\\right)\\).` });
+    O = pts[en];
+    u = vecteur(pts, en, Y, S);
+  }
+  S.push({ texte: 'Quart de tour : on multiplie par \\(j\\).' });
+  const w = product(C.J(), u, S);
+  const m1 = O.add(w), m2 = O.sub(w);
+  S.push({ texte: 'Les deux points (un de chaque côté) :', math: `${zz(X)}=${P_(O)}+${P_(w)}=${m1.latex()}\\quad\\text{ou}\\quad ${zz(X)}=${P_(O)}-${P_(w)}=${m2.latex()}` });
+  if (en === X) {
+    const a = pts[P].sub(m1), b = pts[Q].sub(m1);
+    S.push({ texte: `Vérification avec \\(${zz(X)}=${m1.latex()}\\) : le quotient vaut \\(\\pm j\\) (module 1 : \\(${X}${P}=${X}${Q}\\) ; argument \\(\\pm\\frac{\\pi}{2}\\) : angle droit en \\(${X}\\)).`, math: `\\dfrac{${zz(P)}-${zz(X)}}{${zz(Q)}-${zz(X)}}=\\dfrac{${a.latex()}}{${b.latex()}}=${a.div(b).latex()}` });
+  }
+  return { phrase: `Deux points conviennent : ${M(`${zz(X)}=${m1.latex()}`)} ou ${M(`${zz(X)}=${m2.latex()}`)}.`, etapes: S };
 }
 
 function quadrilatere(kind, [A, B, Cc, D], pts, texte) {
@@ -197,12 +249,14 @@ function rotation(texte, low, pts) {
   const th = angleValue(parse(angM[1].replace(/rad(ians)?/, '')));
   const P = img ? img[1] : Object.keys(pts).find((k) => k !== O);
   if (!pts[P]) throw new Error(`Il me manque l'affixe du point ${P}.`);
+  // « le point E, image de A » / « E l'image de A » ; sinon A'
+  const E = (texte.match(/\b([A-Z]'?)\s*,?\s+(?:est\s+)?(?:l['’]\s*)?image\s+d/) || [])[1] || `${P}'`;
   S.push({ texte: `Rotation de centre \\(${O}\\) et d'angle \\(\\theta\\) : \\(z'-z_{${O}}=e^{j\\theta}(z-z_{${O}})\\).` });
   const ej = expToAlg(R.one(), th, S);
   const u = pts[P].sub(center);
   S.push({ math: `z_{${P}}-z_{${O}}=${u.latex()}` });
   const w = product(ej, u, S);
   const res = center.add(w);
-  S.push({ texte: 'On ajoute l\'affixe du centre :', math: `z_{${P}'}=${P_(center)}+${P_(w)}=${res.latex()}` });
-  return { phrase: `L'image de ${M(P)} a pour affixe ${M(`z_{${P}'}=${res.latex()}`)}.`, etapes: S };
+  S.push({ texte: 'On ajoute l\'affixe du centre :', math: `z_{${E}}=${P_(center)}+${P_(w)}=${res.latex()}` });
+  return { phrase: `L'image de ${M(P)} a pour affixe ${M(`z_{${E}}=${res.latex()}`)}.`, etapes: S };
 }

@@ -6,7 +6,7 @@
 function groupe(s, i) {
   if (s[i] !== '{') {
     // argument sans accolades : une commande \xxx ou un caractère
-    if (s[i] === '\\') { const m = s.slice(i).match(/^\\[a-zA-Z]+/); return [m[0], i + m[0].length]; }
+    if (s[i] === '\\') { const m = s.slice(i).match(/^\\(?:[a-zA-Z]+|[\s\S])?/); return [m[0], i + m[0].length]; }
     return [s[i] || '', i + 1];
   }
   let d = 0;
@@ -36,10 +36,16 @@ function convMath(s) {
   while (i < s.length) {
     const c = s[i];
     if (c === '\\') {
-      const m = s.slice(i).match(/^\\([a-zA-Z]+|.)/);
-      const cmd = m[1];
+      // « \ » tout seul en fin de texte ou devant un retour à la ligne : rien à lire
+      const m = s.slice(i).match(/^\\([a-zA-Z]+|[\s\S])?/);
+      const cmd = m[1] || '';
       i += m[0].length;
-      if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+      if (['hspace', 'vspace', 'hskip', 'vskip', 'kern', 'mkern', 'mskip', 'hphantom', 'vphantom', 'phantom'].includes(cmd)) {
+        // espacement : on saute sa taille, entre accolades (\hspace{0.1pt}) ou collée (\kern0.1pt)
+        if (s[i] === '{') i = groupe(s, i)[1];
+        else { const d = s.slice(i).match(/^\s*-?[\d.]+\s*(?:pt|em|ex|mu|cm|mm)?/); if (d) i += d[0].length; }
+        out += ' ';
+      } else if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
         const [a, i1] = groupe(s, i); const [b, i2] = groupe(s, i1);
         i = i2;
         out += `${wrap(convMath(a))}/${wrap(convMath(b))}`;
@@ -68,11 +74,15 @@ function convMath(s) {
       }
       else if (cmd === 'prime') out += "'";
       else if (cmd === 'Omega') out += 'Ω';
+      else if (cmd === 'Lambda') { out += 'A'; if (s[i] === ' ') i++; } // « A » majuscule lu comme un lambda
       else if (cmd === 'theta') out += 'θ';
       // commande inconnue : on l'ignore
     } else if (c === '^') {
       const [a, i1] = groupe(s, i + 1); i = i1;
-      const x = convMath(a);
+      let x = convMath(a);
+      // exposant de e : l'angle est une fraction de π. Sur une photo, π/6 est parfois lu « \bar{6} »
+      // (π perdu au-dessus du trait) et π lu « 1 », « i », « z », « r » ou « n » : e^{j1/4} -> e^{jπ/4}
+      if (out.endsWith('e')) x = x.replace(/\s*conj\((\d+)\)/g, 'π/$1').replace(/^(-?j\d*?)[1izrn]\/(\d+)$/, '$1π/$2');
       if (x === '2') out += '²'; else if (x === '3') out += '³';
       else if (/^-?\d$/.test(x) && !out.endsWith('e')) out += `^${x}`;
       else out += `^{${x}}`;
@@ -90,7 +100,9 @@ export function latexVersTexte(lx) {
   let s = String(lx)
     // accents : \'{e} \'e \`{e} \^{e}
     // (le modèle écrit parfois \dot{e} ou \acute{e} pour « é »)
+    // (sur une photo floue, « é » est souvent lu comme un c accentué : \hat{c}, \dot{c})
     .replace(/\\(?:'|acute|dot)\s*\{?\s*([eE])\s*\}?/g, (m, v) => (v === 'e' ? 'é' : 'É'))
+    .replace(/\\(?:'|acute|dot|hat)\s*\{?\s*c\s*\}?/g, 'é')
     .replace(/\\(?:`|grave)\s*\{?\s*([aeu])\s*\}?/g, (m, v) => ({ a: 'à', e: 'è', u: 'ù' }[v]))
     .replace(/\\\^\s*\{?\s*([aeiou])\s*\}?/g, (m, v) => ({ a: 'â', e: 'ê', i: 'î', o: 'ô', u: 'û' }[v]))
     .replace(/\^\s*\{\s*(?:'|\\prime)\s*\}/g, "'")
@@ -104,7 +116,10 @@ export function latexVersTexte(lx) {
   s = s.replace(/\\(?:mathrm|text|textrm|mbox)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (m, t) => {
     // à l'intérieur, on garde ce qui ressemble à des maths (ex. « ) - 1 7 »)
     // « \quad » et un \mathrm{…} imbriqué (« \mathrm{ g) -3+4j \quad \mathrm{ h) } } »)
-    const txt = t.replace(/\\[,;:! ]/g, '~').replace(/\\q?quad/g, '~').replace(/\\(?:mathrm|text)\s*\{([^{}]*)\}/g, '$1')
+    const txt = t.replace(/\\[,;:! ]/g, '~').replace(/\\(?:q?quad|thinspace|enspace|[hv]space\s*\{[^{}]*\}|[hv]skip\s*-?[\d.]+\s*(?:pt|em|ex|mu)?)/g, '~')
+      .replace(/\\(?:mathrm|text)\s*\{([^{}]*)\}/g, '$1')
+      // « l'argument » lu « \Pi'argument » ; \sqrt3 ; les autres commandes (\tt, \sf, \setminus…) : on n'en garde que le contenu
+      .replace(/\\Pi\s*'/g, "l'").replace(/\\sqrt\s*\{?\s*(\d+)\s*\}?/g, '√$1').replace(/\\[a-zA-Z]+/g, '').replace(/[{}]/g, '')
       .replace(/\s+/g, '').replace(/~+/g, ' ');
     textes.push(txt);
     return ` @${textes.length - 1}@ `;
